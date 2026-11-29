@@ -2,7 +2,7 @@
 -- real shortwave, from all over
 -- the world. and something else.
 --
--- v3.4
+-- v3.6
 --
 -- E1  page:
 --     LISTEN / ATLAS / LOG
@@ -527,7 +527,9 @@ local function add_params()
   params:set_action("da_tell", function(v) S.tell(v) end)
   ctl("da_blend", "mix with other radios", 0, function(v) M.blend = v end)
   ctl("da_auto", "mix by itself", 0, function(v) M.auto = v end)
-  params:add_group("da_g1", "receiver", 6)
+  params:add_group("da_g1", "receiver", 7)
+  params:add_number("da_move", "antenna moves after (0 = only if needed)", 0, 30, 0)
+  params:set_action("da_move", function(v) N.setstay(v) end)
   ctl("da_bw", "bandwidth", .5, function(v) Z.bw = v if ready then follow() end end)
   ctl("da_noise", "noise", .4, function(v) Z.noise = v end)
   ctl("da_depth", "depth", .4, function(v) Z.depth = v end)

@@ -66,7 +66,8 @@ def kind(name, lang, itu):
     if lang == 'TIME SIGNAL' or 'TIME SIGNAL' in n: return 4
     if 'VOLMET' in n or 'METEO' in n or 'WEATHER' in n or 'OCEANIC' in n or lang == 'AIRCRAFT DATA' or 'HFDL' in n or ' AIR ' in n or 'AERO' in n or 'WX' in n: return 5
     if lang in ('MORSE',) or 'MARKER' in n or 'BEACON' in n: return 7
-    if 'NAVY' in n or 'MILIT' in n or 'ARMY' in n or 'AIR FORCE' in n or 'HFGCS' in n or 'USAF' in n or 'RAF ' in n: return 3
+    if 'HF TRADING' in n: return 8
+    if 'SLOT MACHINE' in n or 'NAVY' in n or 'MILIT' in n or 'ARMY' in n or 'AIR FORCE' in n or 'HFGCS' in n or 'USAF' in n or 'RAF ' in n: return 3
     if lang in ('TELETYPE',) or 'FAX' in n or 'RTTY' in n or 'DWD' in n: return 8
     if 'AERADIO' in n or re.search(r'RADIO (CAR|NAT|SEA|AFI|EUR|SAM|CEP|CWP|NP|SP|IAR|MID)\b', n) or re.search(r'\bRADIO [A-Z]$', n): return 5
     if 'COAST' in n or re.match(r'^(X|V|P|S|T|I|F|D|E|J|K|N|W|Z|4X)[A-Z0-9]{2,4} .*RADIO', n) and not re.match(r'^[KW][A-Z]{3}\b', n) or 'RADIO MED' in n or 'MARITIME' in n or 'OLIMPIA' in n: return 6

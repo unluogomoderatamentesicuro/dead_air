@@ -251,6 +251,7 @@ end
 
 -- 1 LISTEN -----------------------------------------------------------------------------
 local told, typed = nil, 0
+local ear, eart = "", 9           -- the antenna, and since when it is this one
 local named, namet = "", 0
 local function listen(dt)
   local F = S.F
@@ -272,7 +273,10 @@ local function listen(dt)
   elseif live then from = cut("HEARD AT " .. r.name, 82)
   elseif r.state == 0 then from = "WAKING UP"
   else from = cut("CALLING " .. r.name, 78) end
-  L.text(from, 1, 1, live and 5 or 5 + 3 * sin(V.t * 6))
+  -- when the antenna really changes, its name lights up
+  if live and r.name ~= ear then ear, eart = r.name, 0 end
+  eart = eart + dt
+  L.text(from, 1, 1, live and 5 + 10 * max(0, 1 - eart / 4) or 5 + 3 * sin(V.t * 6))
   digits(F, 1, 9, 9 + 5 * smooth(lockt))
   -- signal
   local sig = live and max(0, min(1, (id.snr - 4) / 34)) or 0

@@ -16,6 +16,8 @@ N.lists, N.air, N.scope = {}, { n = 0, on = 0, day = "" }, { "", "" }
 N.trying = nil
 N.net = true                  -- is there an internet
 N.deaths = 0
+N.stay = 0                    -- after how many stations the antenna moves
+function N.setstay(n) N.stay = n if N.hello then N.send("/stay", n) end end
 local code, data
 local startt, patience = 0, 14
 local to
@@ -124,6 +126,7 @@ function N.event(path, a)
     N.seen = N.now()
   elseif path == "/da/hello" then
     N.hello, N.told, N.trying = true, nil, nil
+    send("/stay", N.stay)
     linkt, N.seen = 9, N.now()
     for i = 1, 2 do local r = N.rx[i] r.told, r.want, r.state = nil, nil, 0 end
     local r = N.rx[0]

@@ -583,6 +583,12 @@ def reach(s, r, now):
     else: w, c = 1 - .8 * n, 300 if d < 900 else 4000
     v = 10 * max(.12, w) * math.exp(-math.log(d / c) ** 2 / 2)
     return max(v, 4.0) if d < 200 else v
+# somebody else on the same frequency, who would be louder here
+def rival(s, r, now):
+    best = 0.0
+    for x in AIR.onair():
+        if x is not r and abs(x.f - r.f) < 1.6 and x.name[:6] != r.name[:6]: best = max(best, reach(s, x, now))
+    return best
 # who is this, and are we sure? 2 heard, 1 perhaps, 0 nobody we can name
 def identify(rx, v):
     f, now, t = rx.f, clock(), HUNT.target
@@ -591,7 +597,10 @@ def identify(rx, v):
     live = rx.state == LIVE and s is not None
     # the one that was asked for, even if others share its frequency
     if t and abs(t.f - f) < 1.6:
-        return t, 2 if live and v >= 11 and reach(s, t, now) >= LIKELY * .5 else 1
+        if not live or v < 11: return t, 1
+        q = reach(s, t, now)
+        if HUNT.duel[:2] != (s, t): HUNT.duel = (s, t, rival(s, t, now))
+        return t, 2 if q >= LIKELY * .5 and q >= HUNT.duel[2] * .6 else 1
     if not s: return None, 0
     best, bk, br = None, -1, 0
     for r in AIR.onair():
@@ -604,10 +613,12 @@ def identify(rx, v):
     if not best or not live or v < 6: return None, 0
     return best, 2 if v >= 11 else 1
 
+WORLD = ((48, 8), (60, 18), (40, -90), (45, -120), (36, 138), (24, 120), (14, 100), (20, 78), (-38, 175), (-33, 147), (-28, -60), (0, 37), (33, -5), (20, -156), (62, -20), (27, 85))
 class Hunter:
     def __init__(self):
         self.gen, self.cont, self.sub, self.way, self.busy = 0, None, None, 1, False
-        self.target, self.since = None, 0
+        self.target, self.since, self.duel = None, 0, (None, None, 0)
+        self.stay, self.here, self.spot, self.been = 0, 0, None, []
     # a different place: whatever was being looked for in the old one is over
     def scope(self, a, b):
         if (a, b) == (self.cont, self.sub): return
@@ -647,7 +658,11 @@ class Hunter:
         if not NET.ok: return lua('/da/say', 'NO INTERNET', 'WAITING FOR IT TO COME BACK')
         tried = []
         # where we already are comes first, if it has a chance
-        if rx.state == LIVE and rx.site:
+        # (but it has no right to keep us for ever, nor to pass one station for another)
+        if rx.site is not self.spot: self.spot, self.here = rx.site, 0
+        self.here += 1
+        rest = not self.stay or self.here <= self.stay
+        if rx.state == LIVE and rx.site and rest and rival(rx.site, r, now) <= reach(rx.site, r, now):
             c = rx.site.cen.get(r) if now - rx.site.cent < 900 else None
             if c or promise(rx.site, r, now) > 5.5:
                 v = self.measure(g, r)
@@ -655,7 +670,13 @@ class Hunter:
                 tried.append((v, rx.site))
                 if v >= 12: return self.done(r, v)
         avoid = set((q.site.host, q.site.port) for q in rxs[1:] if q.site)
-        C = sorted((s for s in sites if s.bad < now and (s.host, s.port) not in avoid), key=lambda s: -promise(s, r, now))
+        # the best ears for this station, where nobody covers it; and not always the same
+        same = [x for x in AIR.onair() if x is not r and abs(x.f - r.f) < 1.6 and x.name[:6] != r.name[:6]]
+        def worth(s):
+            v = promise(s, r, now) + (random.random() * 1.2 if self.stay else 0) - (2.5 if self.stay and s.name in self.been else 0)
+            if same: v -= 1.5 * max(0.0, max(reach(s, x, now) for x in same) - .7 * reach(s, r, now))
+            return v
+        C = sorted((s for s in sites if s.bad < now and (s.host, s.port) not in avoid), key=lambda s: -worth(s))
         n = 0
         for s in C[:40]:
             if any(dist(s.lat, s.lon, q.lat, q.lon) < 350 for _v, q in tried): continue
@@ -688,6 +709,8 @@ class Hunter:
             rx.go(s.lat, s.lon, s)
         self.done(r, v)
     def done(self, r, v):
+        s = rxs[0].site
+        if s and s.name not in self.been[-1:]: self.been = (self.been + [s.name])[-6:]
         r.snr = v
         r.heard = 1 if v >= 11 else -1
         lua('/da/found', r.name, float(v))
@@ -701,19 +724,26 @@ class Hunter:
         now = clock()
         L = AIR.stations(self.cont, self.sub) if self.cont else AIR.onair()
         fresh = s and now - s.cent < 900
-        if fresh:
+        # in the whole world the antenna travels too, after some stations
+        if s is not self.spot: self.spot, self.here = s, 0
+        tired = not self.cont and self.stay and self.here >= self.stay and not waited
+        if fresh and not tired:
             A = [(r.f, r) for r in L if s.cen.get(r, 0) > 11 and r.kind != 2]
             if not self.cont: A += [(q, None) for q in s.anon]
-            A = sorted((x for x in A if (x[0] - f) * way > 2.5), key=lambda x: x[0] * way)
-            if A:
-                q, r = A[0]
+            A.sort(key=lambda x: x[0] * way)
+            B = [x for x in A if (x[0] - f) * way > 2.5]
+            # somewhere new, and nothing further along: go round
+            if self.stay and not B and (waited or hops): B = [x for x in A if abs(x[0] - f) > 2.5]
+            if B:
+                q, r = B[0]
+                self.here += 1 if self.stay else 0
                 self.busy = False
                 if r: self.gen += 1; self.set(r)
                 else: self.gen += 1; self.target = None; lua('/da/set', float(round(q)) if abs(q - round(q)) < .3 else float(q), '')
                 return
         if not L: return lua('/da/say', 'NOTHING ON AIR', '')
         # we have just arrived: listen around before saying there is nothing
-        if not fresh and rx.state == LIVE and not waited:
+        if not fresh and rx.state == LIVE and not waited and not tired:
             rx.census = True
             lua('/da/say', 'LISTENING AROUND', s.name if s else '')
             g, t0 = self.gen, clock()
@@ -734,11 +764,18 @@ class Hunter:
         far = [q for q in sites if q.bad < now and (not s or dist(q.lat, q.lon, s.lat, s.lon) > 2500)]
         if far:
             q = max(random.sample(far, min(6, len(far))), key=lambda q: q.snr)
-            f = 2300.0 if way > 0 else 22000.0
+            if self.stay:
+                # travelling: fair to the whole world, not only to where the receivers are many
+                la, lo = random.choice(WORLD)
+                far = [q for q in far if q.snr > 12 and q.name not in self.been] or far
+                q = min(random.sample(far, min(60, len(far))), key=lambda q: dist(la, lo, q.lat, q.lon))
+                self.been = (self.been + [q.name])[-6:]
+            # travelling, we go on along the dial; if it had ended, from the beginning
+            f = f if tired or hops and self.stay else 2300.0 if way > 0 else 22000.0
             self.target, g = None, self.gen
             lua('/da/say', 'MOVING ON', q.name)
             rx.go(q.lat, q.lon, q)
-            lua('/da/wrap', f)
+            if not self.stay or not tired and not hops: lua('/da/wrap', f)
             if hops > 2: return lua('/da/found', '', 0.0)
             lua('/da/try', q.name, hops + 1)
             t0 = clock()
@@ -772,11 +809,11 @@ class Hunter:
         g = self.gen
         rx = rxs[0]
         self.busy, self.target = True, None
-        S = [q for q in sites if q.bad < clock() and q.snr > 12 and (not rx.site or dist(q.lat, q.lon, rx.site.lat, rx.site.lon) > 1800)]
+        S = [q for q in sites if q.bad < clock() and q.snr > 12 and not (self.stay and q.name in self.been) and (not rx.site or dist(q.lat, q.lon, rx.site.lat, rx.site.lon) > 1800)]
         for n in range(4):
             if not S or g != self.gen: break
             # fair to the whole world, not only to where the receivers are many
-            la, lo = random.choice(((48, 8), (60, 18), (40, -90), (45, -120), (36, 138), (24, 120), (14, 100), (20, 78), (-38, 175), (-33, 147), (-28, -60), (0, 37), (33, -5), (20, -156), (62, -20), (27, 85)))
+            la, lo = random.choice(WORLD)
             q = min(random.sample(S, min(60, len(S))), key=lambda q: dist(la, lo, q.lat, q.lon))
             S.remove(q)
             lua('/da/try', q.name, n + 1)
@@ -957,6 +994,7 @@ def main():
             elif p == '/next': threading.Thread(target=HUNT.next, args=(float(a[0]), 1 if a[1] > 0 else -1), daemon=True).start()
             elif p == '/stop': HUNT.gen += 1; HUNT.busy = False
             elif p == '/wander': threading.Thread(target=HUNT.wander, args=(int(a[0]),), daemon=True).start()
+            elif p == '/stay': HUNT.stay = int(a[0])
             elif p == '/surprise': threading.Thread(target=HUNT.surprise, daemon=True).start()
             elif p == '/census': rxs[0].census = True
             elif p == '/make': threading.Thread(target=make, args=(int(a[0]), str(a[1])), daemon=True).start()
