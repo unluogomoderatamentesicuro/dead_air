@@ -2,7 +2,7 @@
 -- real shortwave, from all over
 -- the world. and something else.
 --
--- v3.6
+-- v3.7
 --
 -- E1  page:
 --     LISTEN / ATLAS / LOG
@@ -66,6 +66,7 @@ local settle = nil            -- a station chosen in the atlas, about to be tune
 local place = false
 local path
 local stock, born = 2, 0
+local rawn, note, cpu = 3, 0, 0
 
 -- the dial ------------------------------------------------------------------------
 local function follow()
@@ -171,6 +172,9 @@ local function capture()
       what = nm and (id.name .. (id.lang ~= "" and ", " .. id.lang or "") .. (id.country ~= "" and ", " .. id.country or "")) or nil }
   end
   A.tape(e, true)
+  -- the same seconds, as the antenna sent them (data folder: raw0 .. raw3)
+  rawn = (rawn + 1) % 4
+  N.send("/raw", "raw" .. rawn .. ".wav")
   for i = 1, #A.list do if A.list[i] == e then A.cur = i end end
   V.say("KEPT IN THE LOG", V.cut("6 SEC OF " .. e.title, 112), 2.6)
 end
@@ -485,6 +489,11 @@ local function tick()
   if emerg > 0 then emerg = emerg - dt M.surge = max(M.surge, emerg > 2 and .9 or 0) end
 
   N.step(dt)
+  note = note + dt
+  if note > 10 then
+    note = 0
+    N.send("/note", string.format("cpu %.0f draw %.0f ms corruption %.2f %s ghosts %.2f mix %.2f scan %s drift %s ghost %s", cpu, cost * 1000, M.amount + M.surge, M.now, S.amount, M.blend, tostring(scan.on), tostring(drift.on), S.best and S.best.amp > .1 and S.best.name or "-"))
+  end
   S.F = F
   S.step(dt, now)
   stock = stock - dt
@@ -599,6 +608,8 @@ function init()
   if osc then
     osc.event = function(p, a, from) if ready then local ok, err = pcall(N.event, p, a) if not ok then print("dead air: " .. p .. " " .. tostring(err)) end end end
   end
+  -- how tired the sound engine is, for the diary
+  pcall(function() local p = poll.set("cpu_peak", function(v) cpu = v end) p.time = 2 p:start() end)
   add_params()
   params:bang()
   F = 9420

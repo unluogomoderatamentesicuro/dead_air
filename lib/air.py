@@ -58,6 +58,7 @@ def days_sun1(s):
     k = [int(c) for c in set(re.sub(r'\D', '', s or '')) if '1' <= c <= '7']
     return sum(1 << ((c + 5) % 7) for c in k) or 127
 
+SPEAKERS = re.compile(r'^(NHK|KBS|VOA|FEBC|FEBA|IBRA|ELWA|WRN|JRC|VORW|IRTS|PAB|JOODE|XEOI|TRANS WORLD RADIO|TWR|WORLD MUSIC RADIO|TAJIK RADIO|NEW KOREAN HOPE|NORTH KOREA REFORM|FREE RADIO)\b')
 def kind(name, lang, itu):
     n = name
     if itu == 'CLA': return 0
@@ -70,6 +71,8 @@ def kind(name, lang, itu):
     if 'SLOT MACHINE' in n or 'NAVY' in n or 'MILIT' in n or 'ARMY' in n or 'AIR FORCE' in n or 'HFGCS' in n or 'USAF' in n or 'RAF ' in n: return 3
     if lang in ('TELETYPE',) or 'FAX' in n or 'RTTY' in n or 'DWD' in n: return 8
     if 'AERADIO' in n or re.search(r'RADIO (CAR|NAT|SEA|AFI|EUR|SAM|CEP|CWP|NP|SP|IAR|MID)\b', n) or re.search(r'\bRADIO [A-Z]$', n): return 5
+    # radios whose names look like the call sign of a ship or a coast
+    if SPEAKERS.match(n): return -1
     if 'COAST' in n or re.match(r'^(X|V|P|S|T|I|F|D|E|J|K|N|W|Z|4X)[A-Z0-9]{2,4} .*RADIO', n) and not re.match(r'^[KW][A-Z]{3}\b', n) or 'RADIO MED' in n or 'MARITIME' in n or 'OLIMPIA' in n: return 6
     return -1
 

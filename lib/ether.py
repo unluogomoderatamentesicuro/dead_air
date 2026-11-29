@@ -17,7 +17,7 @@
 #
 # usage: ether.py <port> <lua port> <data dir> <snapshot>
 
-import array, base64, json, math, os, random, re, socket, struct, sys, threading, time
+import array, base64, json, math, os, random, re, socket, struct, sys, threading, time, wave
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -275,10 +275,12 @@ class Rx:
         self.born = 0
         self.sr = 12000.0
         self.floor, self.gain, self.mark = -100.0, .5, None
+        self.tape, self.big, self.came, self.late, self.packets = [], True, 0, 0.0, 0
 
     def go(self, lat, lon, site=None):
         self.want, self.first = (lat, lon), site
         self.row, self.snrs = None, []
+        self.came = 0
         self.gen += 1
         g = self.gen
         threading.Thread(target=self.life, args=(g,), daemon=True).start()
@@ -384,6 +386,14 @@ class Rx:
             k.send('SET mod=%s low_cut=%d high_cut=%d freq=%.3f' % (c[1], c[2], c[3], c[0]))
 
     def audio(self, flags, pcm):
+        # only for the diary: how the sound arrives, and the last seconds of it, untouched
+        now = clock()
+        if self.n == 0:
+            self.tape.append(pcm)
+            if len(self.tape) > 260: del self.tape[:60]
+            self.big = flags & 0x80 == 0
+            if self.came: self.late = max(self.late, now - self.came)
+            self.came, self.packets = now, self.packets + 1
         if self.buf is None: return
         a = array.array('h')
         a.frombytes(pcm[:len(pcm) // 2 * 2])
@@ -922,6 +932,25 @@ def listing(cont, sub):
 
 rxs = [Rx(i) for i in range(3)]
 
+# the last ten seconds exactly as the antenna sent them, before anything of ours
+def raw(name):
+    try:
+        r = rxs[0]
+        a = array.array('h')
+        for p in list(r.tape)[-234:]: a.frombytes(p[:len(p) // 2 * 2])
+        if r.big != (sys.byteorder == 'big'): a.byteswap()
+        w = wave.open(os.path.join(DATA, name), 'wb')
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(int(r.sr))
+        w.writeframes(a.tobytes())
+        w.close()
+        print(time.strftime('%H:%M:%S'), 'kept', name, r.site.name if r.site else '-', r.f, r.mod, flush=True)
+    except Exception as e: print('raw', repr(e), flush=True)
+# one line of diary now and then
+def diary(note):
+    r = rxs[0]
+    print(time.strftime('%H:%M:%S'), r.site.name if r.site else '-', 'f %.1f %s' % (r.f, r.mod), 'state', r.state, 'packets', r.packets, 'latest by %d ms' % (r.late * 1000), 'gain %.2f' % r.gain, '|', note, flush=True)
+    r.packets, r.late = 0, 0.0
+
 # a message that has never been sent before
 def make(n, what):
     try:
@@ -994,6 +1023,8 @@ def main():
             elif p == '/next': threading.Thread(target=HUNT.next, args=(float(a[0]), 1 if a[1] > 0 else -1), daemon=True).start()
             elif p == '/stop': HUNT.gen += 1; HUNT.busy = False
             elif p == '/wander': threading.Thread(target=HUNT.wander, args=(int(a[0]),), daemon=True).start()
+            elif p == '/raw': threading.Thread(target=raw, args=(os.path.basename(str(a[0])),), daemon=True).start()
+            elif p == '/note': diary(str(a[0]))
             elif p == '/stay': HUNT.stay = int(a[0])
             elif p == '/surprise': threading.Thread(target=HUNT.surprise, daemon=True).start()
             elif p == '/census': rxs[0].census = True
