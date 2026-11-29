@@ -266,7 +266,8 @@ local function listen(dt)
 
   -- from where
   local from
-  if not N.alive() then from = "NO NETWORK"
+  if not N.alive() then from = N.deaths > 0 and "RADIO RESTARTING" or "WAKING UP"
+  elseif not N.net then from = "NO INTERNET"
   elseif N.trying then from = cut("TRYING " .. N.trying[1], 78)
   elseif live then from = cut("HEARD AT " .. r.name, 82)
   elseif r.state == 0 then from = "WAKING UP"
@@ -383,7 +384,7 @@ local function atlas(dt)
   L.text(cut(head, 62), 1, 1, 8)
   L.h(0, 61, 7, 2)
   if not l or #l.item == 0 then
-    L.text(N.alive() and (l and l.ready and "NOTHING NOW" or "LOOKING...") or "NO NETWORK", 1, 24, 5 + 3 * sin(V.t * 5))
+    L.text(N.alive() and (not N.net and "NO INTERNET" or l and l.ready and "NOTHING NOW" or "LOOKING...") or "WAKING UP", 1, 24, 5 + 3 * sin(V.t * 5))
   else
     local sel = at.sel[depth + 1]
     at.y = at.y + (sel - at.y) * min(1, dt * 12)

@@ -34,7 +34,11 @@ RING = 65536
 
 udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 udp.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 18)
-alive = time.time()
+# this box has no battery for its clock: when the network corrects it, time
+# jumps. here time only ever goes forward, at its own pace
+EPOCH = time.time() - time.monotonic()
+def clock(): return EPOCH + time.monotonic()
+alive = clock()
 running = True
 
 # osc ---------------------------------------------------------------------------
@@ -152,8 +156,8 @@ def directory():
             wait = 1800
         except Exception:
             wait = min(600, wait * 2)
-        t = time.time()
-        while running and time.time() - t < wait: time.sleep(1)
+        t = clock()
+        while running and clock() - t < wait: time.sleep(1)
 
 def dist(a, b, c, d):
     p = math.pi / 180
@@ -161,7 +165,7 @@ def dist(a, b, c, d):
     return 12742 * math.asin(min(1, math.sqrt(h)))
 
 def choose(lat, lon, avoid):
-    now = time.time()
+    now = clock()
     C = [s for s in sites if s.bad < now and (s.host, s.port) not in avoid]
     if not C: return None
     C.sort(key=lambda s: dist(lat, lon, s.lat, s.lon))
@@ -170,6 +174,37 @@ def choose(lat, lon, avoid):
     # among the close ones, better ears first, with a little luck
     near = [s for s in C[:8] if dist(lat, lon, s.lat, s.lon) < d0 + 350]
     return max(near, key=lambda s: s.snr + random.random() * 14)
+
+# is there an internet at all? asked only when something has failed
+class Net:
+    ok, t, how = True, 0, (('rx.linkfanel.net', 80), ('www.kiwisdr.com', 80), ('www.eibispace.de', 80))
+    lock = threading.Lock()
+    def ask(self):
+        with self.lock:
+            if clock() - self.t < 3: return self.ok
+            was, self.ok = self.ok, False
+            for a in self.how:
+                try:
+                    socket.create_connection(a, 3).close()
+                    self.ok = True
+                    break
+                except OSError: pass
+            self.t = clock()
+            if self.ok != was:
+                print('internet', 'back' if self.ok else 'gone', flush=True)
+                lua('/da/net', 1 if self.ok else 0)
+                if self.ok: lua('/da/say', 'BACK ON AIR', '')
+            return self.ok
+    # while it is missing, look for it; when it returns, so do we
+    def watch(self):
+        while running:
+            time.sleep(2)
+            lua('/da/net', 1 if self.ok else 0)
+            if self.ok: continue
+            try:
+                if self.ask() and not rxs[0].want: HUNT.surprise()
+            except Exception as e: print('watch', repr(e), flush=True)
+NET = Net()
 
 # one websocket ----------------------------------------------------------------------
 class Gone(Exception): pass
@@ -265,21 +300,28 @@ class Rx:
             if s is not self.site: self.row, self.snrs = None, []
             self.site, self.state = s, CALL
             report(self)
-            t = time.time()
+            t = clock()
             why = ''
             try: self.session(s, g)
             except Exception as e: why = repr(e)
             if os.environ.get('DA_DEBUG'): print('  %s:%d %s' % (s.host, s.port, why), flush=True)
             if g != self.gen or not running: return
-            s.bad = time.time() + (900 if time.time() - t < 20 else 240)
+            # not their fault, if it is our own internet that has gone
+            if not NET.ask():
+                self.state, self.first, tries = FAIL, s, 0
+                report(self)
+                while running and g == self.gen and not NET.ok: time.sleep(.3)
+                if g != self.gen or not running: return
+                continue
+            s.bad = clock() + (900 if clock() - t < 20 else 240)
             self.state = FAIL
             report(self)
             # never in a hurry: these are other people's radios
-            tries = tries + 1 if time.time() - t < 30 else 0
+            tries = tries + 1 if clock() - t < 30 else 0
             time.sleep(min(60, 1.2 * 1.5 ** tries))
 
     def session(self, s, g):
-        stamp = int(time.time() * 1000) % 1000000000 + self.n
+        stamp = int(clock() * 1000) % 1000000000 + self.n
         k = Socket(s, 'SND', stamp)
         wf = None
         try:
@@ -288,7 +330,7 @@ class Rx:
             beat = 0
             first = True
             while running and g == self.gen:
-                now = time.time()
+                now = clock()
                 if now - beat > 1:
                     k.send('SET keepalive'); beat = now
                 d = k.recv()
@@ -335,7 +377,7 @@ class Rx:
 
     def tune(self, k):
         c = (round(self.f, 3), self.mod, self.lo, self.hi)
-        now = time.time()
+        now = clock()
         if c != self.sent and now - getattr(self, 'last', 0) > .09:
             self.last = now
             self.sent = c
@@ -365,7 +407,7 @@ class Rx:
             k.send('SET auth t=kiwi p=#')
             beat, z, sent, ok, sweep = 0, ZOOM, None, False, None
             while running and g == self.gen and self.state == LIVE:
-                now = time.time()
+                now = clock()
                 if now - beat > 1:
                     k.send('SET keepalive'); beat = now
                 if ok and (s.cent == 0 or now - s.cent > 420 or self.census) and sweep is None and not HUNT.busy and now - self.born > 2.5:
@@ -448,7 +490,7 @@ SWEEP = [3200, 5200, 6300, 7300, 9300, 11000, 12100, 13700, 15400, 17600, 21500,
 
 # a sweep of the bands becomes a list of who is really arriving here --------------------
 def count(site, rows, _):
-    seen, anon, now = {}, [], time.time()
+    seen, anon, now = {}, [], clock()
     sched = {}
     for r in AIR.onair(): sched.setdefault(int(r.f + .5), []).append(r)
     for c, L in rows.items():
@@ -480,7 +522,7 @@ def count(site, rows, _):
     for v, f in anon:
         if all(abs(f - g) > 6 for _v, g in keep): keep.append((v, f))
         if len(keep) >= 50: break
-    site.cen, site.cent, site.anon = seen, time.time(), sorted(f for _v, f in keep)
+    site.cen, site.cent, site.anon = seen, clock(), sorted(f for _v, f in keep)
 
 # who could hear this? ------------------------------------------------------------------
 def sun(lat, lon, t):
@@ -505,7 +547,8 @@ def promise(s, r, now, learn=True):
     lat, lon = source(r)
     d = max(30.0, dist(lat, lon, s.lat, s.lon))
     m = mid(lat, lon, s.lat, s.lon)
-    n = (dark(lat, lon, now) + dark(s.lat, s.lon, now) + 2 * dark(m[0], m[1], now)) / 4
+    t = time.time()
+    n = (dark(lat, lon, t) + dark(s.lat, s.lon, t) + 2 * dark(m[0], m[1], t)) / 4
     f = r.f
     if f < 5000: w, c = n, 700
     elif f < 8000: w, c = .25 + .75 * n, 1300
@@ -529,7 +572,8 @@ def reach(s, r, now):
     lat, lon = source(r)
     d = max(30.0, dist(lat, lon, s.lat, s.lon))
     m = mid(lat, lon, s.lat, s.lon)
-    n = (dark(lat, lon, now) + dark(s.lat, s.lon, now) + 2 * dark(m[0], m[1], now)) / 4
+    t = time.time()
+    n = (dark(lat, lon, t) + dark(s.lat, s.lon, t) + 2 * dark(m[0], m[1], t)) / 4
     f = r.f
     if f < 5000: w, c = n, 700
     elif f < 8000: w, c = .25 + .75 * n, 1300
@@ -541,7 +585,7 @@ def reach(s, r, now):
     return max(v, 4.0) if d < 200 else v
 # who is this, and are we sure? 2 heard, 1 perhaps, 0 nobody we can name
 def identify(rx, v):
-    f, now, t = rx.f, time.time(), HUNT.target
+    f, now, t = rx.f, clock(), HUNT.target
     if t and abs(t.f - f) > 3 and now - HUNT.since > 1.5: t = HUNT.target = None
     s = rx.site
     live = rx.state == LIVE and s is not None
@@ -577,16 +621,16 @@ class Hunter:
         rx = rxs[0]
         m = mode(r)
         f = r.f - .8 if m == 'cw' else r.f
-        self.target, self.since = r, time.time()
+        self.target, self.since = r, clock()
         rx.f, rx.mod = f, 'usb' if m in ('cw', 'usb') else m
         rx.lo, rx.hi = (-4300, 4300) if m == 'am' else (-2800, -200) if m == 'lsb' else (200, 2800)
         rx.snrs = []
         lua('/da/set', float(f), m)
         tell(r, r.f, 0.0, 1)
     def measure(self, g, r, t=1.5):
-        t0, rx = time.time(), rxs[0]
+        t0, rx = clock(), rxs[0]
         best = 0
-        while time.time() - t0 < t and g == self.gen:
+        while clock() - t0 < t and g == self.gen:
             time.sleep(.1)
             v = [x[2] for x in getattr(rx, 'snrs', []) if x[0] > t0 and abs(x[1] - rx.f) < .5]
             if len(v) >= 3: return sum(v[-3:]) / 3.0
@@ -598,8 +642,9 @@ class Hunter:
         finally:
             if g == self.gen: self.busy = False
     def chase(self, g, r, why):
-        rx, now = rxs[0], time.time()
+        rx, now = rxs[0], clock()
         self.set(r)
+        if not NET.ok: return lua('/da/say', 'NO INTERNET', 'WAITING FOR IT TO COME BACK')
         tried = []
         # where we already are comes first, if it has a chance
         if rx.state == LIVE and rx.site:
@@ -618,11 +663,12 @@ class Hunter:
             if n > 3 or g != self.gen: break
             lua('/da/try', s.name, n)
             rx.go(s.lat, s.lon, s)
-            t0 = time.time()
-            while time.time() - t0 < 6 and g == self.gen and not (rx.state == LIVE and rx.site is s):
-                if rx.state == FAIL or rx.site not in (s, None) and time.time() - t0 > 1: break
+            t0 = clock()
+            while clock() - t0 < 6 and g == self.gen and not (rx.state == LIVE and rx.site is s):
+                if rx.state == FAIL or rx.site not in (s, None) and clock() - t0 > 1: break
                 time.sleep(.1)
             if g != self.gen: return
+            if not NET.ok: return lua('/da/found', '', 0.0)
             if not (rx.state == LIVE and rx.site is s):
                 tried.append((0, s)); continue
             v = self.measure(g, r, 4.0)
@@ -649,9 +695,10 @@ class Hunter:
     def next(self, f, way, waited=False, hops=0):
         self.way = way
         if not waited and not hops: self.gen += 1
+        if not NET.ok: return lua('/da/say', 'NO INTERNET', 'WAITING FOR IT TO COME BACK')
         rx = rxs[0]
         s = rx.site
-        now = time.time()
+        now = clock()
         L = AIR.stations(self.cont, self.sub) if self.cont else AIR.onair()
         fresh = s and now - s.cent < 900
         if fresh:
@@ -669,9 +716,9 @@ class Hunter:
         if not fresh and rx.state == LIVE and not waited:
             rx.census = True
             lua('/da/say', 'LISTENING AROUND', s.name if s else '')
-            g, t0 = self.gen, time.time()
+            g, t0 = self.gen, clock()
             self.busy = False
-            while time.time() - t0 < 11 and g == self.gen and not (rx.site and now - rx.site.cent < 900 and rx.site.cent > 0):
+            while clock() - t0 < 11 and g == self.gen and not (rx.site and now - rx.site.cent < 900 and rx.site.cent > 0):
                 if rx.state == FAIL: break
                 time.sleep(.2)
             if g == self.gen: return self.next(f, way, True, hops)
@@ -694,15 +741,15 @@ class Hunter:
             lua('/da/wrap', f)
             if hops > 2: return lua('/da/found', '', 0.0)
             lua('/da/try', q.name, hops + 1)
-            t0 = time.time()
-            while time.time() - t0 < 7 and g == self.gen and not (rx.state == LIVE and rx.site is q):
+            t0 = clock()
+            while clock() - t0 < 7 and g == self.gen and not (rx.state == LIVE and rx.site is q):
                 if rx.state == FAIL: break
                 time.sleep(.1)
             if g == self.gen: self.next(f, way, False, hops + 1)
     # what is really arriving where we are, strongest first
     def arriving(self, scoped=False, least=13):
         s = rxs[0].site
-        if not s or time.time() - s.cent > 900: return []
+        if not s or clock() - s.cent > 900: return []
         L = AIR.stations(self.cont, self.sub) if scoped else AIR.onair()
         L = [(s.cen.get(r, 0), r) for r in L]
         L = [x for x in L if x[0] >= least and (x[1].radio() or scoped and x[1].kind != 2)]
@@ -710,21 +757,22 @@ class Hunter:
     def listen_around(self, g, t=11):
         rx = rxs[0]
         if not rx.site or rx.state != LIVE: return False
-        if time.time() - rx.site.cent < 600: return True
+        if clock() - rx.site.cent < 600: return True
         rx.census = True
         self.busy = False
-        t0 = time.time()
-        while time.time() - t0 < t and g == self.gen:
-            if rx.site and time.time() - rx.site.cent < 600: return g == self.gen
+        t0 = clock()
+        while clock() - t0 < t and g == self.gen:
+            if rx.site and clock() - rx.site.cent < 600: return g == self.gen
             time.sleep(.2)
         return False
     # somewhere, somebody is speaking: land anywhere, listen, choose one who can be heard
     def surprise(self):
+        if not NET.ok: return lua('/da/say', 'NO INTERNET', 'WAITING FOR IT TO COME BACK')
         self.gen += 1
         g = self.gen
         rx = rxs[0]
         self.busy, self.target = True, None
-        S = [q for q in sites if q.bad < time.time() and q.snr > 12 and (not rx.site or dist(q.lat, q.lon, rx.site.lat, rx.site.lon) > 1800)]
+        S = [q for q in sites if q.bad < clock() and q.snr > 12 and (not rx.site or dist(q.lat, q.lon, rx.site.lat, rx.site.lon) > 1800)]
         for n in range(4):
             if not S or g != self.gen: break
             # fair to the whole world, not only to where the receivers are many
@@ -733,10 +781,11 @@ class Hunter:
             S.remove(q)
             lua('/da/try', q.name, n + 1)
             rx.go(q.lat, q.lon, q)
-            t0 = time.time()
-            while time.time() - t0 < 5 and g == self.gen and not (rx.state == LIVE and rx.site is q):
+            t0 = clock()
+            while clock() - t0 < 5 and g == self.gen and not (rx.state == LIVE and rx.site is q):
                 if rx.state == FAIL: break
                 time.sleep(.1)
+            if not NET.ok: break
             if not (rx.state == LIVE and rx.site is q): continue
             if not self.listen_around(g): continue
             L = self.arriving(least=20)
@@ -750,7 +799,7 @@ class Hunter:
         if g == self.gen: self.busy = False; lua('/da/found', '', 0.0)
     # a second ear: something real, somewhere else, that has good chances
     def wander(self, i):
-        now = time.time()
+        now = clock()
         L = [r for r in random.sample(AIR.onair(), min(50, len(AIR.onair()))) if r.where() and (r.radio() or r.kind in (1, 9))]
         best = None
         for r in L[:12]:
@@ -799,14 +848,14 @@ def almanac():
                 for s in sites: s.cent = 0      # what was counted belonged to the old timetable
             if p: lua('/da/air', len(AIR.rows), len(AIR.onair()), time.strftime('%d %b', time.gmtime(os.path.getmtime(p))).upper())
         except Exception as e: print('almanac', repr(e), flush=True)
-        t = time.time()
-        while running and time.time() - t < 3600: time.sleep(1)
+        t = clock()
+        while running and clock() - t < 3600: time.sleep(1)
 
 # the atlas: continents, countries, stations
 HOPE = {}
 def hope(r):
     h = HOPE.get(r)
-    now = time.time()
+    now = clock()
     if h and now - h[1] < 900: return h[0]
     S = sites[::max(1, len(sites) // 45)]
     if r.where():
@@ -845,11 +894,12 @@ def make(n, what):
 
 def report(r):
     s = r.site
-    lua('/da/rx', r.n, r.state, s.name if s else '', float(s.lat if s else 0), float(s.lon if s else 0), float(r.sm), float(time.time() - r.born if r.state == LIVE else 0))
+    lua('/da/rx', r.n, r.state, s.name if s else '', float(s.lat if s else 0), float(s.lon if s else 0), float(r.sm), float(clock() - r.born if r.state == LIVE else 0))
 
 def status():
     held, heldt = None, 0
     while running:
+      try:
         for r in rxs: report(r)
         r = rxs[0]
         v = [x[2] for x in getattr(r, 'snrs', [])[-3:]]
@@ -858,10 +908,11 @@ def status():
         except Exception as e: who, sure = None, 0; print('identify', repr(e), flush=True)
         # waves fade: a station heard a moment ago, from here, is still that station
         k = (who and who.name, round(r.f), r.site)
-        if sure == 2: held, heldt = k, time.time()
-        elif who and k == held and r.state == LIVE and (v >= 6 or time.time() - heldt < 8): sure = 2
+        if sure == 2: held, heldt = k, clock()
+        elif who and k == held and r.state == LIVE and (v >= 6 or clock() - heldt < 8): sure = 2
         tell(who, r.f, v, sure)
-        time.sleep(.4)
+      except Exception as e: print('status', repr(e), flush=True)
+      time.sleep(.4)
 
 def main():
     global alive, running, ZOOM
@@ -875,16 +926,17 @@ def main():
     threading.Thread(target=directory, daemon=True).start()
     threading.Thread(target=almanac, daemon=True).start()
     threading.Thread(target=status, daemon=True).start()
+    threading.Thread(target=NET.watch, daemon=True).start()
     lua('/da/hello', PORT)
     while running:
         try: d = srv.recvfrom(65536)[0]
         except socket.timeout: d = None
         # nobody is asking any more: leave
-        if time.time() - alive > 20: break
+        if clock() - alive > 60: print('nobody is asking, leaving', flush=True); break
         if not d: continue
         try:
             p, a = parse(d)
-            alive = time.time()
+            alive = clock()
             if p == '/ring':
                 r = rxs[int(a[0])]
                 r.buf, r.bus, r.sc = int(a[1]), int(a[2]), ('127.0.0.1', int(a[3]))

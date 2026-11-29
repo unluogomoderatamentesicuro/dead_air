@@ -2,7 +2,7 @@
 -- real shortwave, from all over
 -- the world. and something else.
 --
--- v3.3
+-- v3.4
 --
 -- E1  page:
 --     LISTEN / ATLAS / LOG
@@ -138,6 +138,7 @@ local function nextone(d)
     V.lock()
     return
   end
+  if not N.alive() then V.say("RADIO RESTARTING", "A FEW SECONDS", 1.6) return end
   seeking, seekt = true, 0
   N.next(dir, F)
 end

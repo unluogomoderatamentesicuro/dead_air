@@ -248,7 +248,7 @@ def get(url, dir_, name, every):
     try:
         with open(meta) as f: m = json.load(f)
     except (OSError, ValueError): pass
-    if m.get('url') == url and os.path.exists(body) and time.time() - m.get('t', 0) < every:
+    if m.get('url') == url and os.path.exists(body) and 0 <= time.time() - m.get('t', 0) < every:
         return body, False
     h = {'User-Agent': AGENT, 'Accept-Encoding': 'gzip'}
     if m.get('url') == url and os.path.exists(body):
@@ -301,7 +301,7 @@ class Air:
     def __init__(self): self.rows, self.now, self.t = [], [], 0
     def use(self, rows): self.rows, self.t = rows, 0
     def onair(self):
-        if time.time() - self.t > 30:
+        if abs(time.time() - self.t) > 30:
             t = time.time()
             self.now = [r for r in self.rows if r.on(t)]
             self.t = t

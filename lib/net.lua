@@ -14,9 +14,12 @@ N.F = 6000
 N.id = { f = 0, name = "", lang = "", country = "", target = "", site = "", lat = 999, lon = 999, snr = 0, kind = -2, src = "", sure = 0 }
 N.lists, N.air, N.scope = {}, { n = 0, on = 0, day = "" }, { "", "" }
 N.trying = nil
+N.net = true                  -- is there an internet
+N.deaths = 0
 local code, data
+local startt, patience = 0, 14
 local to
-local beat, linkt = 9, 9
+local beat, linkt, alone = 9, 9, 0
 
 -- how to listen at a frequency ---------------------------------------------------
 local AM = { { 2300, 2495 }, { 3200, 3400 }, { 3900, 4000 }, { 4750, 5060 }, { 5800, 6325 }, { 7200, 7450 }, { 9250, 9995 }, { 11550, 12100 }, { 13560, 13870 },
@@ -47,10 +50,23 @@ function N.start(codepath, datapath)
   code, data = codepath, datapath
   to = { "127.0.0.1", N.PORT }
   local log = data .. "ether.log"
+  os.execute("mv '" .. log .. "' '" .. data .. "ether.old.log' 2>/dev/null")
+  startt = 0
   os.execute("python3 '" .. code .. "lib/ether.py' " .. N.PORT .. " 10111 '" .. data .. "' '" .. code .. "lib/sites.txt' > '" .. log .. "' 2>&1 &")
   N.load(code .. "lib/sites.txt")
 end
 function N.stop() send("/quit") end
+-- the bridge is not there any more: lift it up again, where we were
+local function revive()
+  N.deaths = N.deaths + 1
+  print("dead air: the bridge was gone, starting it again (" .. N.deaths .. ")")
+  local r = N.rx[0]
+  if r.lat ~= 0 or r.lon ~= 0 then r.want = { r.lat, r.lon } end
+  N.trying, N.hello = nil, false
+  os.execute("pkill -9 -f '[e]ther.py " .. N.PORT .. "'")
+  N.start(code, data)
+  patience = min(90, patience * 1.6)
+end
 
 function N.load(path)
   local f = io.open(path, "r")
@@ -109,7 +125,10 @@ function N.event(path, a)
   elseif path == "/da/hello" then
     N.hello, N.told, N.trying = true, nil, nil
     linkt, N.seen = 9, N.now()
-    for i = 0, 2 do local r = N.rx[i] r.told = nil if r.want then N.go(i, r.want[1], r.want[2]) end end
+    for i = 1, 2 do local r = N.rx[i] r.told, r.want, r.state = nil, nil, 0 end
+    local r = N.rx[0]
+    r.told = nil
+    if r.want then N.go(0, r.want[1], r.want[2]) end
   elseif path == "/da/id" then
     local d = N.id
     d.f, d.name, d.lang, d.country, d.target, d.site, d.lat, d.lon, d.snr, d.kind, d.src, d.sure = a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], floor(a[10]), a[11], floor(a[12] or 0)
@@ -124,6 +143,7 @@ function N.event(path, a)
     N.trying = nil
     if N.onfound then N.onfound(a[1], a[2]) end
   elseif path == "/da/wrap" then if N.onset then N.force = nil N.onset(a[1]) end
+  elseif path == "/da/net" then N.net = a[1] > 0 if not N.net then N.trying = nil end
   elseif path == "/da/say" then if N.onsay then N.onsay(a[1], a[2]) end
   elseif path == "/da/census" then N.census = { name = a[1], n = floor(a[2]), t = N.now() } if N.oncensus then N.oncensus() end
   elseif path == "/da/air" then N.air = { n = floor(a[1]), on = floor(a[2]), day = a[3] }
@@ -147,15 +167,18 @@ function N.event(path, a)
   return true
 end
 
-function N.alive() return N.now() - N.seen < 4 end
+function N.alive() return abs(N.now() - N.seen) < 4 end
 function N.live() local n = 0 for i = 0, 2 do if N.rx[i].state == 2 then n = n + 1 end end return N.alive() and n or 0 end
 
 function N.step(dt)
-  beat, linkt = beat + dt, linkt + dt
+  beat, linkt, alone = beat + dt, linkt + dt, N.alive() and 0 or alone + dt
+  startt = startt + dt
+  if alone > 8 and startt > patience then revive() alone = 0 elseif alone == 0 and startt > 60 then patience = 14 end
   if beat > 2 then beat = 0 send("/alive") end
   if N.trying and N.now() - (N.tryt or 0) > 45 then N.trying = nil end
   if linkt > 5 then linkt = 0 engine.link(N.PORT) end
   -- when nobody answers the picture continues, made of nothing
+  if N.rowt > N.now() + 2 then N.rowt = N.now() end
   if N.now() - N.rowt > .9 then
     N.rowt = N.rowt < 0 and N.now() or N.rowt + .2
     local t = {}
