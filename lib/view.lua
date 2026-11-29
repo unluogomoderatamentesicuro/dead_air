@@ -480,7 +480,7 @@ local function register(dt)
   L.v(54, 10, 61, 2.5)
   local x0 = 58
   L.text(cut(e.story or e.kind or "", 50), x0, 10, 5)
-  if e.ep and e.story ~= "SECRETS" and S.by[e.story] then L.textr(e.ep .. "/" .. S.count(e.story), 127, 10, 5) end
+  if e.ep and S.by[e.story] and not S.loose[e.story] then L.textr(e.ep .. "/" .. S.count(e.story), 127, 10, 5) end
   local lines = {}
   local src = e.id and S.by[e.id] and S.by[e.id].lines or e.lines
   if src then
@@ -491,6 +491,7 @@ local function register(dt)
       local hint = string.format("%.0f", nx.f)
       lines[#lines + 1] = { "", 1 }
       lines[#lines + 1] = { "NEXT: " .. hint:sub(1, #hint - 2) .. "?? KHZ", 1 }
+      if not S.seat[e.story] then lines[#lines + 1] = { "NOT ON AIR THIS HOUR", 2 } end
     end
   elseif e.text then for _, s in ipairs(wrap(e.text, 66)) do lines[#lines + 1] = { s, 1 } end
   else

@@ -33,7 +33,7 @@ end
 function A.add(e)
   e.t = os.time()
   A.list[#A.list + 1] = e
-  while #A.list > 240 do
+  while #A.list > 520 do
     local v = 1
     for i = 1, #A.list do if not A.list[i].file and not A.list[i].id then v = i break end end
     table.remove(A.list, v)

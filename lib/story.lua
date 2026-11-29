@@ -1,7 +1,7 @@
 -- STORY
--- what is hidden on the dial. seven threads, told in episodes: the next
--- episode of each is always on the air somewhere, over and over, until it is
--- heard. around them codes, machines, echoes, and things that answer.
+-- what is hidden on the dial. seventeen threads, told in episodes. seven at a
+-- time have a place of their own on the air, where the next episode repeats
+-- until it is heard. around them codes, machines, echoes, things that answer.
 
 local S = {}
 local floor, abs, min, max, exp, sin, pi, rnd = math.floor, math.abs, math.min, math.max, math.exp, math.sin, math.pi, math.random
@@ -28,7 +28,12 @@ function S.vnoise(seed, t)
 end
 local vnoise = S.vnoise
 
-S.threads = { "SUMMIT", "LOVERS", "TRUCKERS", "BASE NINE", "THE OTHERS", "NUMBERS", "SECRETS" }
+S.threads = { "SUMMIT", "LOVERS", "TRUCKERS", "BASE NINE", "THE OTHERS", "NUMBERS", "SECRETS",
+  "THE BUREAU", "GARRISON", "VISITORS", "ORBIT", "THE DEEP", "DOCTOR", "SWITCHBOARD", "MACHINES", "RADIO NOBODY", "NIGHT TRAIN" }
+-- these can be heard in any order: each episode stands on its own
+S.loose = { NUMBERS = true, SECRETS = true, VISITORS = true, ["THE BUREAU"] = true }
+local LOOSE, TOLD = {}, {}
+local SEATS, HOLD = 7, 5      -- threads on the air at once; of these, the last ones listened to
 S.scenes, S.by, S.next = {}, {}, {}
 S.amount = .6
 S.telling = 1                 -- stories told by: 1 voice, 2 morse, 3 both
@@ -46,17 +51,31 @@ function S.listen(f) ears[#ears + 1] = f end
 local function emit(k, a, b) for i = 1, #ears do ears[i](k, a, b) end end
 S.emit = emit
 
-function S.init(scenes, p, done)
-  S.scenes, path = scenes, p
+local done, recent = {}, {}
+local function follow(t)      -- what was being listened to keeps its place
+  for i = #recent, 1, -1 do if recent[i] == t then table.remove(recent, i) end end
+  table.insert(recent, 1, t)
+end
+local function advance(t)
+  local n = S.next[t] or 1
+  while S.by[t][n] and done[S.by[t][n].id] do n = n + 1 end
+  S.next[t] = n
+end
+function S.forget(d)
+  done, recent = d, {}
+  for _, t in ipairs(S.threads) do S.next[t] = 1 end
+end
+function S.init(scenes, p, was, last)
+  S.scenes, path, done = scenes, p, was
   local function there(f) local h = io.open(path .. f, "r") if h then h:close() return true end end
   S.voices, S.babel = there("lib/voci/" .. scenes[1].id .. ".wav"), there("lib/babel/index.json")
   for _, t in ipairs(S.threads) do S.by[t] = {} end
   for _, s in ipairs(scenes) do S.by[s.story][s.ep] = s S.by[s.id] = s end
-  for _, t in ipairs(S.threads) do
-    local n = 1
-    while S.by[t][n] and done[S.by[t][n].id] do n = n + 1 end
-    S.next[t] = n
+  for _, t in ipairs(S.threads) do S.next[t] = 1 advance(t)
+    local L = S.loose[t] and LOOSE or TOLD
+    if #S.by[t] > 0 then L[#L + 1] = t end
   end
+  for _, t in ipairs(last or {}) do if S.by[t] and recent[1] ~= t then follow(t) end end
 end
 function S.count(t) return #S.by[t] end
 
@@ -64,9 +83,16 @@ function S.count(t) return #S.by[t] end
 local CODE = { A = ".-", B = "-...", C = "-.-.", D = "-..", E = ".", F = "..-.", G = "--.", H = "....", I = "..", J = ".---", K = "-.-", L = ".-..", M = "--", N = "-.", O = "---", P = ".--.", Q = "--.-", R = ".-.", S = "...", T = "-", U = "..-", V = "...-", W = ".--", X = "-..-", Y = "-.--", Z = "--..",
   ["1"] = ".----", ["2"] = "..---", ["3"] = "...--", ["4"] = "....-", ["5"] = ".....", ["6"] = "-....", ["7"] = "--...", ["8"] = "---..", ["9"] = "----.", ["0"] = "-----" }
 local WIRES = { "CQ CQ WHO ARE YOU", "DO NOT OPEN THE DOOR TO THE SEA", "THE PARCEL ARRIVED IT WAS NOT A PARCEL", "THIS IS THE LIGHTHOUSE THE LIGHT IS NOT MINE", "BLACK FALCON CALLING HOME", "I LOVE YOU STOP NO SIGNATURE STOP", "WE ARE SEVEN WE ARE SEVEN", "MERIDIAN 12 CANCELLED",
-  "BURN AFTER LISTENING", "THE WHALE HAS ANSWERED", "KEEP THE TRUMPET AWAY FROM THE ICE", "MARTA WAIT MARTA", "THE THREE OCLOCK TRAIN NO LONGER STOPS", "WHOEVER LISTENS IS ALREADY INSIDE", "WITHDRAW THE MEN LEAVE THE COATS", "HOW MANY ARE YOU", "TELL THE SUMMIT WE KNOW", "SNOW ON SNOW", "I AM STILL AWAKE" }
-local WHO = { "THE AUNT", "THE CAPTAIN", "THE CAT", "MY BROTHER", "THE KEEPER", "THE MINISTER", "THE CHILD", "THE STRANGER", "NUMBER NINE", "THE DOCTOR", "YOUR WIFE", "THE PIANIST" }
-local DOES = { "IS WAITING", "KNOWS", "NO LONGER SLEEPS", "HAS NO SHADOW", "COMES AT THREE", "IS NOT HOME", "SPEAKS WITH THE SEA", "REMEMBERS", "HAS CHANGED NAME", "SENDS REGARDS", "MUST NOT BE FOUND", "HAS CROSSED THE ICE" }
+  "BURN AFTER LISTENING", "THE WHALE HAS ANSWERED", "KEEP THE TRUMPET AWAY FROM THE ICE", "MARTA WAIT MARTA", "THE THREE OCLOCK TRAIN NO LONGER STOPS", "WHOEVER LISTENS IS ALREADY INSIDE", "WITHDRAW THE MEN LEAVE THE COATS", "HOW MANY ARE YOU", "TELL THE SUMMIT WE KNOW", "SNOW ON SNOW", "I AM STILL AWAKE",
+  "THE CLOCK IS LYING", "SEND MORE DARK", "LIGHT SEEN UNDER THE ICE DO NOT REPLY", "WE KEPT YOUR CHAIR", "AGENT ALDER THE FRUIT IS RIPE", "SEA SOLD DETAILS FOLLOW", "BRING THE SALAMI", "ALL THE BELLS AT ONCE",
+  "IT LEARNED THE WORD HOME", "CAPSULE THREE STILL CIRCLING", "PLEASE STOP COUNTING", "THE BRIDGE HAS LEFT", "NOTHING TO REPORT STOP NOTHING AT ALL STOP", "WHO TOOK THE TUESDAY", "ONE MORE STEP IN THE HOUSE",
+  "RAIN EXPECTED IN THE CITY THAT DOES NOT EXIST", "THEY WAVED", "MEDUSA CALLING MEDUSA", "PLATFORM FOUR DOES NOT EXIST", "THE LAMP ASKS ABOUT YOU", "DO NOT LOOK DOWN BETWEEN THREE AND FOUR", "THE TABLE IS LAID FOR SEVEN",
+  "YOUR LETTER ARRIVED BEFORE YOU WROTE IT", "THE PIANO ANSWERED", "TWO MOONS ONE IS OURS", "CHECKMATE PUT THE COFFEE ON", "THE SOUP NEEDS SALT", "KEEP THE LIGHT ON IT HELPS US SLEEP", "THERE ARE FEWER OF YOU THAN YOU THINK",
+  "CQ CQ CQ DE NOBODY", "LEAVE THE WINDOW OPEN FOR THE RADIO", "GOOD NIGHT GRANITE", "THE COWS ARE LOOKING NORTH" }
+local WHO = { "THE AUNT", "THE CAPTAIN", "THE CAT", "MY BROTHER", "THE KEEPER", "THE MINISTER", "THE CHILD", "THE STRANGER", "NUMBER NINE", "THE DOCTOR", "YOUR WIFE", "THE PIANIST",
+  "AGENT ROWAN", "THE INTERPRETER", "THE BARBER", "THE BAKER", "MEDUSA", "CAPSULE THREE", "THE STATIONMASTER", "THE PARROT", "THE DOCTOR ON WATCH", "THE ONE IN THE WELL", "YOUR DOUBLE", "THE LAST TRAM" }
+local DOES = { "IS WAITING", "KNOWS", "NO LONGER SLEEPS", "HAS NO SHADOW", "COMES AT THREE", "IS NOT HOME", "SPEAKS WITH THE SEA", "REMEMBERS", "HAS CHANGED NAME", "SENDS REGARDS", "MUST NOT BE FOUND", "HAS CROSSED THE ICE",
+  "IS ALREADY ON BOARD", "WAS NEVER BORN", "CALLS FROM THE BRIDGE", "HAS KEPT THE KEY", "ASKS WHAT YEAR IT IS", "DREAMS IN MORSE", "IS BEHIND THE CURTAIN", "WILL NOT BE ON THE TRAIN", "COUNTS BACKWARDS", "HAS LEARNED YOUR VOICE", "IS NOT WHO ANSWERED", "SLEEPS WITH THE RADIO ON" }
 -- the opening keys its own name, on the dial, where we are
 function S.put_call(f, text, dit, wait)
   local o = { f0 = f, f = f, kind = 3, hz = 620, name = "MORSE", text = text, w = 30, logged = true, attack = .001, base = 1, p1 = .2, p2 = .3, p3 = .2 }
@@ -223,10 +249,30 @@ function S.put_live(f)
   return o
 end
 
+-- who is on the air now: the threads listened to last, and others that take
+-- turns, an hour each. never more than seven: more stories, not more crowd.
+S.seat = {}
+local stamp
+local function seats()
+  local h = floor(os.time() / 3600)
+  local m = h .. (recent[1] or "") .. #recent
+  for _, t in ipairs(S.threads) do m = m .. (S.next[t] or 0) .. "," end
+  if m == stamp then return end
+  stamp = m
+  local seat, n = {}, 0
+  for _, t in ipairs(recent) do if n < HOLD and not seat[t] and S.by[t][S.next[t]] then seat[t], n = true, n + 1 end end
+  local rest = {}
+  for _, t in ipairs(S.threads) do if not seat[t] and S.by[t][S.next[t]] then rest[#rest + 1] = t end end
+  local free = min(SEATS - n, #rest)
+  for k = 0, free - 1 do seat[rest[(h * max(1, free) + k) % #rest + 1]] = true end
+  S.seat = seat
+end
 -- is the next episode of every thread on the air?
+local seatt = 0
 local function keep_threads()
+  if S.T >= seatt or S.T < seatt - 5 then seatt = S.T + 1 seats() end
   for _, t in ipairs(S.threads) do
-    local sc = S.by[t][S.next[t]]
+    local sc = S.seat[t] and S.by[t][S.next[t]]
     if sc then
       local on = false
       for i = 1, #S.all do if S.all[i].scene == sc and S.all[i].home then on = true break end end
@@ -290,6 +336,25 @@ function S.pulse(o)
   return .25 + .75 * vnoise(o.key, T * (o.kind == 18 and 8 or 3))
 end
 
+-- one of the many: any that was never heard, where the order does not matter
+local function wandering()
+  local L = (rnd() < .55 or #TOLD == 0) and LOOSE or TOLD
+  if #L == 0 then return end
+  local t = L[1 + floor(rnd() * #L)]
+  if not S.loose[t] then return S.by[t][S.next[t]] end
+  local c, n
+  n = 0
+  for _, sc in ipairs(S.by[t]) do if not done[sc.id] then n = n + 1 if rnd() < 1 / n then c = sc end end end
+  return c
+end
+-- a place where a real station has just been found: whatever was hiding on it steps aside
+function S.clear(f)
+  for i = 1, #S.all do
+    local o = S.all[i]
+    if not o.home and o.w < 20 and abs(o.f - f) < 3 + o.w * 2 then o.f0 = o.f0 + (o.f0 < f and -1 or 1) * (11 + rnd() * 30) end
+  end
+end
+
 -- a thread advances when an episode has really been listened to
 local function heard(o)
   if o.scene and not o.logged then
@@ -298,6 +363,7 @@ local function heard(o)
     if S.by[t] and S.by[t][S.next[t]] == o.scene then
       S.next[t] = S.next[t] + 1
     end
+    if o.scene.id and S.by[t] then done[o.scene.id] = true follow(t) advance(t) seatt = 0 end
     emit("heard", o)
   elseif not o.logged then
     o.logged = true
@@ -316,7 +382,7 @@ function S.step(dt, now)
   for i = #A, 1, -1 do
     local o = A[i]
     local a = (now - o.t0) / o.life
-    if a >= 1 and not o.home or (o.home and (o.logged and o.amp < .01 or S.amount <= .02)) then
+    if a >= 1 and not o.home or (o.home and ((o.logged or not S.seat[o.story]) and o.amp < .01 or S.amount <= .02)) then
       o.dead = true
       if o.live then o.live.state = 0 end
       table.remove(A, i)
@@ -352,8 +418,8 @@ function S.step(dt, now)
     spawn = 5 + rnd() * 13
     local cnt = 0
     for i = 1, #A do if not A[i].home then cnt = cnt + 1 end end
-    if cnt < 14 then
-      local here = rnd() < .07 + .16 * S.amount and S.still > 5 and S.level < .15
+    if cnt < 4 + 9 * S.amount then
+      local here = rnd() < .03 + .1 * S.amount ^ 2 and S.still > 12 and S.level < .15
       local f = here and S.F + (rnd() - .5) * .8 or near(4, rnd() < .55 and 45 or 220)
       local r = rnd()
       local o
@@ -362,8 +428,7 @@ function S.step(dt, now)
         o = S.put_live(f)
       elseif r < .58 then
         -- an episode wandering away from home
-        local t = S.threads[1 + floor(rnd() * #S.threads)]
-        local sc = S.by[t][S.next[t]]
+        local sc = wandering()
         if sc then o = S.put_scene(sc, f) end
       elseif r < .70 then o = S.put_morse(f)
       elseif r < .80 then o = S.put_code(f, here and .3 or nil)

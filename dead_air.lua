@@ -2,7 +2,7 @@
 -- real shortwave, from all over
 -- the world. and something else.
 --
--- v3.7
+-- v3.8
 --
 -- E1  page:
 --     LISTEN / ATLAS / LOG
@@ -67,6 +67,7 @@ local place = false
 local path
 local stock, born = 2, 0
 local rawn, note, cpu = 3, 0, 0
+local lured = -99             -- when K2 last ended on something that is not there
 
 -- the dial ------------------------------------------------------------------------
 local function follow()
@@ -131,8 +132,8 @@ local function nextone(d)
     if x > 3 and x < 160 and o.lvl > .22 and (o.scene or o.prog or rnd() < .5) and (not u or x < (u.f - F) * dir) then u = o end
   end
   -- the unreal is found too, but it must not hide the world
-  if u and N.scope[1] == "" and rnd() < .12 + .3 * S.amount and not (u.seen and u.seen > S.T - 40) then
-    u.seen = S.T
+  if u and N.scope[1] == "" and rnd() < .02 + .2 * S.amount ^ 2 and not (u.seen and u.seen > S.T - 40) and S.T - lured > 30 then
+    u.seen, lured = S.T, S.T
     N.force = nil
     N.stophunt()
     tune(u.f)
@@ -573,7 +574,7 @@ local function add_params()
   params:set_action("da_forget", function()
     if not ready then return end
     A.done, A.list, A.cur = {}, {}, 1
-    for _, t in ipairs(S.threads) do S.next[t] = 1 end
+    S.forget(A.done)
     for i = #S.all, 1, -1 do if S.all[i].home then S.all[i].dead = true table.remove(S.all, i) end end
     A.save()
     V.say("FORGOTTEN", nil, 1.6)
@@ -588,7 +589,11 @@ function init()
   util.make_dir(data)
   N.now = util.time
   N.paint = V.paint
-  N.onset = function(f) seeking = false tune(f) V.lock() end
+  N.onset = function(f)
+    seeking = false
+    if rnd() > .25 * S.amount then S.clear(f) end
+    tune(f) V.lock()
+  end
   N.onsay = function(a, b) V.say(a, b ~= "" and b or nil, 2) end
   N.onfound = function(name, snr) if name == "" then V.say("NOBODY ANSWERS", nil, 1.6) elseif snr < 8 then V.say("VERY WEAK TODAY", name, 2) else V.lock() end if V.page == 2 then ask() end end
   N.oncensus = function() if V.page == 2 then ask() end end
@@ -598,7 +603,9 @@ function init()
     elseif not r.spot then r.told = nil N.tune(i, F, .5) end
   end
   A.init(data, (_path and _path.audio or "/home/we/dust/audio/") .. "dead_air/")
-  S.init(SCENES, path, A.done)
+  local last = {}
+  for i = 1, #A.list do if A.list[i].id then last[#last + 1] = A.list[i].story end end
+  S.init(SCENES, path, A.done, last)
   S.fragment = A.fragment
   S.listen(event)
   M.init(S, N)
